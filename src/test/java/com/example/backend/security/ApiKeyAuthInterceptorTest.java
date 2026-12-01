@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import tools.jackson.databind.ObjectMapper;
+
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -37,44 +39,48 @@ class ApiKeyAuthInterceptorTest {
         apiKeyRepository = mock(ApiKeyRepository.class);
         tenantRepository = mock(TenantRepository.class);
         when(apiKeyRepository.save(any(ApiKey.class))).thenAnswer(inv -> inv.getArgument(0));
-        interceptor = new ApiKeyAuthInterceptor(new ApiKeyService(apiKeyRepository, tenantRepository));
+        interceptor = new ApiKeyAuthInterceptor(
+                new ApiKeyService(apiKeyRepository, tenantRepository), new ObjectMapper());
     }
 
     @Test
-    @DisplayName("缺少 X-Api-Key 返回 401")
+    @DisplayName("缺少 X-Api-Key 拒绝，HTTP 200 + code UNAUTHORIZED")
     void missingHeaderRejected() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         assertFalse(interceptor.preHandle(new MockHttpServletRequest("GET", "/v1/diseases"), response, null));
 
-        assertEquals(401, response.getStatus());
+        assertEquals(200, response.getStatus());
         assertTrue(response.getContentAsString().contains("\"code\":\"UNAUTHORIZED\""));
     }
 
     @Test
-    @DisplayName("格式不对或 secret 不对都按无效处理，401")
+    @DisplayName("格式不对或 secret 不对都按无效处理，code UNAUTHORIZED")
     void invalidKeyRejected() throws Exception {
         ApiKeyCodec.Generated generated = stubKey("assist", ApiKey.STATUS_ACTIVE, Tenant.STATUS_ACTIVE);
         String secret = ApiKeyCodec.parse(generated.raw()).secret();
         String tampered = generated.raw().substring(0, generated.raw().length() - 1)
                 + (secret.endsWith("A") ? "B" : "A");
 
-        assertEquals(401, reject(generated.raw().substring(0, 10)).getStatus());
-        assertEquals(401, reject(tampered).getStatus());
-        assertEquals(401, reject(generated.raw().replaceFirst("pp_", "xx_")).getStatus());
+        assertTrue(reject(generated.raw().substring(0, 10)).getContentAsString()
+                .contains("\"code\":\"UNAUTHORIZED\""));
+        assertTrue(reject(tampered).getContentAsString().contains("\"code\":\"UNAUTHORIZED\""));
+        assertTrue(reject(generated.raw().replaceFirst("pp_", "xx_")).getContentAsString()
+                .contains("\"code\":\"UNAUTHORIZED\""));
     }
 
     @Test
-    @DisplayName("已吊销的 key 401，租户停用 403")
+    @DisplayName("已吊销的 key 报 UNAUTHORIZED，租户停用报 FORBIDDEN")
     void revokedOrSuspendedRejected() throws Exception {
         ApiKeyCodec.Generated revoked = stubKey("assist", ApiKey.STATUS_REVOKED, Tenant.STATUS_ACTIVE);
         MockHttpServletResponse revokedResponse = reject(revoked.raw());
-        assertEquals(401, revokedResponse.getStatus());
+        assertEquals(200, revokedResponse.getStatus());
+        assertTrue(revokedResponse.getContentAsString().contains("\"code\":\"UNAUTHORIZED\""));
         assertTrue(revokedResponse.getContentAsString().contains("已吊销"));
 
         ApiKeyCodec.Generated suspended = stubKey("assist", ApiKey.STATUS_ACTIVE, Tenant.STATUS_SUSPENDED);
         MockHttpServletResponse suspendedResponse = reject(suspended.raw());
-        assertEquals(403, suspendedResponse.getStatus());
+        assertEquals(200, suspendedResponse.getStatus());
         assertTrue(suspendedResponse.getContentAsString().contains("\"code\":\"FORBIDDEN\""));
     }
 
@@ -91,7 +97,7 @@ class ApiKeyAuthInterceptorTest {
     }
 
     @Test
-    @DisplayName("scope 不足返回 403")
+    @DisplayName("scope 不足拒绝，code FORBIDDEN")
     void missingScopeRejected() throws Exception {
         ApiKeyCodec.Generated generated = stubKey("feedback", ApiKey.STATUS_ACTIVE, Tenant.STATUS_ACTIVE);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/v1/assist/stream");
@@ -100,7 +106,8 @@ class ApiKeyAuthInterceptorTest {
 
         assertFalse(interceptor.preHandle(request, response, null));
 
-        assertEquals(403, response.getStatus());
+        assertEquals(200, response.getStatus());
+        assertTrue(response.getContentAsString().contains("\"code\":\"FORBIDDEN\""));
         assertTrue(response.getContentAsString().contains("assist"));
     }
 
@@ -114,7 +121,8 @@ class ApiKeyAuthInterceptorTest {
 
         assertFalse(interceptor.preHandle(request, response, null));
 
-        assertEquals(403, response.getStatus());
+        assertEquals(200, response.getStatus());
+        assertTrue(response.getContentAsString().contains("\"code\":\"FORBIDDEN\""));
         assertTrue(response.getContentAsString().contains("接口未开放"));
     }
 

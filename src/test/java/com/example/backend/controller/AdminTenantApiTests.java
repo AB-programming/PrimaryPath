@@ -1,5 +1,6 @@
 package com.example.backend.controller;
 
+import com.example.backend.common.ErrorCode;
 import com.example.backend.dto.AuthResponse;
 import com.example.backend.dto.RegisterRequest;
 import com.example.backend.exception.BusinessException;
@@ -23,7 +24,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -98,9 +98,9 @@ class AdminTenantApiTests {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"集成测试租户\"}"))
-                .andExpect(status().isCreated())
+                .andExpect(status().isOk())
                 .andReturn();
-        JsonNode tenant = objectMapper.readTree(body(created));
+        JsonNode tenant = objectMapper.readTree(body(created)).get("data");
         String tenantId = tenant.get("id").asText();
         createdTenantIds.add(tenantId);
         assertEquals("active", tenant.get("status").asText());
@@ -109,10 +109,10 @@ class AdminTenantApiTests {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"k1\",\"scopes\":[\"assist\",\"feedback\"]}"))
-                .andExpect(status().isCreated())
+                .andExpect(status().isOk())
                 .andReturn();
         String issuedBody = body(issuedResult);
-        JsonNode issued = objectMapper.readTree(issuedBody);
+        JsonNode issued = objectMapper.readTree(issuedBody).get("data");
         String rawKey = issued.get("apiKey").asText();
         String keyId = issued.get("key").get("id").asText();
         assertTrue(rawKey.startsWith("pp_"), rawKey);
@@ -135,7 +135,7 @@ class AdminTenantApiTests {
                 .andExpect(status().isOk());
         BusinessException suspended = assertThrows(BusinessException.class,
                 () -> apiKeyService.authenticate(rawKey));
-        assertEquals(HttpStatus.FORBIDDEN, suspended.getStatus());
+        assertEquals(ErrorCode.FORBIDDEN, suspended.getErrorCode());
 
         mockMvc.perform(patch("/admin/tenants/" + tenantId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
@@ -146,15 +146,15 @@ class AdminTenantApiTests {
 
         mockMvc.perform(delete("/admin/tenants/" + tenantId + "/keys/" + keyId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
         BusinessException revoked = assertThrows(BusinessException.class,
                 () -> apiKeyService.authenticate(rawKey));
-        assertEquals(HttpStatus.UNAUTHORIZED, revoked.getStatus());
+        assertEquals(ErrorCode.UNAUTHORIZED, revoked.getErrorCode());
 
         // 重复吊销幂等
         mockMvc.perform(delete("/admin/tenants/" + tenantId + "/keys/" + keyId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
 
         ApiKey stored = apiKeyRepository.findById(keyId).orElseThrow();
         assertEquals(64, stored.getSecretHash().length());
@@ -163,10 +163,11 @@ class AdminTenantApiTests {
     }
 
     @Test
-    @DisplayName("没带 token 401；注册出来的普通用户 403")
+    @DisplayName("没带 token 报 UNAUTHORIZED；注册出来的普通用户报 FORBIDDEN")
     void nonAdminIsRejected() throws Exception {
         MvcResult anonymous = mockMvc.perform(get("/admin/tenants")).andReturn();
-        assertEquals(401, anonymous.getResponse().getStatus());
+        assertEquals(200, anonymous.getResponse().getStatus());
+        assertTrue(body(anonymous).contains("\"code\":\"UNAUTHORIZED\""));
 
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         AuthResponse registered = authService.register(new RegisterRequest("it_user_" + suffix, "password123"));
@@ -175,21 +176,22 @@ class AdminTenantApiTests {
         MvcResult userCall = mockMvc.perform(get("/admin/tenants")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + registered.token()))
                 .andReturn();
-        assertEquals(403, userCall.getResponse().getStatus());
+        assertEquals(200, userCall.getResponse().getStatus());
+        assertTrue(body(userCall).contains("\"code\":\"FORBIDDEN\""));
         assertTrue(body(userCall).contains("管理员"));
     }
 
     @Test
-    @DisplayName("不认识的 scope 返回 400")
+    @DisplayName("不认识的 scope 报 INVALID_ARGUMENT")
     void invalidScopeRejected() throws Exception {
         String token = adminToken();
         MvcResult created = mockMvc.perform(post("/admin/tenants")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"scope 测试租户\"}"))
-                .andExpect(status().isCreated())
+                .andExpect(status().isOk())
                 .andReturn();
-        String tenantId = objectMapper.readTree(body(created)).get("id").asText();
+        String tenantId = objectMapper.readTree(body(created)).get("data").get("id").asText();
         createdTenantIds.add(tenantId);
 
         MvcResult bad = mockMvc.perform(post("/admin/tenants/" + tenantId + "/keys")
@@ -197,7 +199,8 @@ class AdminTenantApiTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"k1\",\"scopes\":[\"assist\",\"bogus\"]}"))
                 .andReturn();
-        assertEquals(400, bad.getResponse().getStatus());
+        assertEquals(200, bad.getResponse().getStatus());
+        assertTrue(body(bad).contains("\"code\":\"INVALID_ARGUMENT\""));
         assertTrue(body(bad).contains("bogus"));
     }
 

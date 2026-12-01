@@ -1,5 +1,6 @@
 package com.example.backend.security;
 
+import com.example.backend.common.Result;
 import com.example.backend.exception.BusinessException;
 import com.example.backend.service.ApiKeyService;
 
@@ -9,10 +10,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
+
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 
@@ -31,6 +33,7 @@ public class ApiKeyAuthInterceptor implements HandlerInterceptor {
     public static final String ATTR_API_KEY_ID = "apiKeyId";
 
     private final ApiKeyService apiKeyService;
+    private final ObjectMapper objectMapper;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response,
@@ -62,14 +65,16 @@ public class ApiKeyAuthInterceptor implements HandlerInterceptor {
         return true;
     }
 
+    /**
+     * 拦截器在 controller 之前执行，拒绝时不走 GlobalExceptionHandler，
+     * 这里直接写出统一 Result 响应（HTTP 200，业务结果看 code）。
+     */
     private boolean reject(HttpServletResponse response, BusinessException e) throws IOException {
-        boolean unauthorized = e.getStatus() == HttpStatus.UNAUTHORIZED;
-        response.setStatus(unauthorized ? HttpStatus.UNAUTHORIZED.value() : e.getStatus().value());
+        response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
-        // message 都是服务端常量，不含用户输入，直接拼 JSON
-        response.getWriter().write("{\"code\":\"" + (unauthorized ? "UNAUTHORIZED" : "FORBIDDEN")
-                + "\",\"message\":\"" + e.getMessage() + "\"}");
+        response.getWriter().write(objectMapper.writeValueAsString(
+                Result.error(e.getErrorCode(), e.getMessage())));
         return false;
     }
 }

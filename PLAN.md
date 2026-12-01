@@ -131,21 +131,32 @@ data: {"suggestion_count":1,"usage":{"input_tokens":1840,"output_tokens":96},"la
 
 错误码：
 
-| HTTP | code | 场景 |
-|---|---|---|
-| 400 | INVALID_ARGUMENT | 参数缺失或格式错误 |
-| 401 | UNAUTHORIZED | 凭证缺失或无效 |
-| 403 | DISEASE_NOT_ENABLED | 租户未启用该病种 |
-| 403 | FORBIDDEN | scope 不足、租户停用、接口未开放 |
-| 404 | NOT_FOUND | 资源不存在 |
-| 413 | DOCUMENT_TOO_LARGE | 文档超大小限制 |
-| 422 | UNSUPPORTED_DOCUMENT | 格式不支持或解析失败 |
-| 429 | RATE_LIMITED | 超出租户限流 |
-| 502 / 504 | MODEL_UNAVAILABLE / TIMEOUT | 模型服务异常 / 生成超时 |
+所有接口（对外 /v1 + 管理端 + 演示前端）统一响应信封 `{"code", "message", "data", "traceId", "timestamp"}`，HTTP 状态码恒为 200，业务结果只看 `code`；SSE 流式接口除外。已实现的基础 code：
+
+| code | 场景 |
+|---|---|
+| OK | 成功 |
+| INVALID_ARGUMENT | 参数缺失、格式错误、请求体解析失败 |
+| UNAUTHORIZED | 凭证缺失或无效（JWT / API Key） |
+| FORBIDDEN | scope 不足、租户停用、接口未开放、无权限 |
+| NOT_FOUND | 资源不存在、接口路径不存在 |
+| CONFLICT | 数据冲突（唯一约束） |
+| METHOD_NOT_ALLOWED | 请求方法不支持 |
+| INTERNAL_ERROR | 未预期异常兜底 |
+
+以下业务 code 随对应里程碑落地时加入 `ErrorCode` 枚举：
+
+| code | 场景 |
+|---|---|
+| DISEASE_NOT_ENABLED | 租户未启用该病种 |
+| DOCUMENT_TOO_LARGE | 文档超大小限制 |
+| UNSUPPORTED_DOCUMENT | 格式不支持或解析失败 |
+| RATE_LIMITED | 超出租户限流 |
+| MODEL_UNAVAILABLE / TIMEOUT | 模型服务异常 / 生成超时 |
 
 ### 管理端接口
 
-7 个对外接口里没有租户管理入口，而发凭证是对外接入的前置条件，所以单列一组。鉴权是 JWT 加 ADMIN 角色（`users.role`），错误响应沿用 `{"message": "..."}`。
+7 个对外接口里没有租户管理入口，而发凭证是对外接入的前置条件，所以单列一组。鉴权是 JWT 加 ADMIN 角色（`users.role`），错误响应统一 Result 信封（见上方错误码）。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|

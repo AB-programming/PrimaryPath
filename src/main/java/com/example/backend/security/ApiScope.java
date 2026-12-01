@@ -28,6 +28,7 @@ public enum ApiScope {
     private static final PathPatternParser PARSER = new PathPatternParser();
 
     private static final List<Route> ROUTES = List.of(
+            route("GET", "/v1/assistant/chat", ASSIST),
             route("POST", "/v1/assist/stream", ASSIST),
             route("POST", "/v1/assist/feedback", FEEDBACK),
             route("GET", "/v1/knowledge/documents", KNOWLEDGE_READ),
